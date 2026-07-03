@@ -25,20 +25,38 @@ RULES:
    progression from the mastered node, with parentId set to the mastered node's id.
 3. Give the new node a short, unique id (lowercase, hyphenated).
 4. Keep rationales to one sentence.
-5. Return ONLY the JSON object, nothing else — no markdown formatting, no explanation.`;
+5. Return ONLY the JSON object, nothing else — no markdown formatting, no explanation.
+
+EXAMPLE:
+Given tree: [{"id":"release-consistency","name":"Release Consistency","level":2,"parentId":"shot-form"}]
+Given summary: "worked on release, it feels perfect"
+You should return:
+{"level_updates":[{"nodeId":"release-consistency","suggestedLevel":3,"rationale":"Coach reported the release now feels perfect, indicating mastery."}],"new_node_suggestion":{"id":"catch-and-shoot","name":"Catch and Shoot","parentId":"release-consistency","rationale":"With a mastered release, catch-and-shoot reps build on that consistency under game-like conditions."}}`;
 
 const EMPTY_RESULT = { level_updates: [], new_node_suggestion: null };
 
 function extractJson(raw) {
   if (!raw) return null;
   const trimmed = raw.trim();
+
   const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    return null;
+  const candidates = [trimmed];
+  if (fencedMatch) candidates.push(fencedMatch[1].trim());
+
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
   }
+
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // try the next candidate
+    }
+  }
+  return null;
 }
 
 export async function onRequestPost({ request }) {
@@ -50,16 +68,30 @@ export async function onRequestPost({ request }) {
       baseURL: 'https://ai-gateway.edgeone.link',
     });
 
+    const userMessage = [
+      'Current skill tree (JSON):',
+      JSON.stringify(currentTree),
+      '',
+      'Coach\'s session summary:',
+      JSON.stringify(coachSummary),
+    ].join('\n');
+
     const completion = await client.chat.completions.create({
       model: '@makers/deepseek-v4-flash',
+      temperature: 0,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: JSON.stringify({ currentTree, coachSummary }) },
+        { role: 'user', content: userMessage },
       ],
     });
 
     const raw = completion.choices?.[0]?.message?.content ?? '';
+    console.error('[analyze-session] raw model output:', JSON.stringify(raw));
     const parsed = extractJson(raw);
+
+    if (!parsed || !Array.isArray(parsed.level_updates)) {
+      console.error('[analyze-session] could not parse model output as JSON:', raw);
+    }
 
     const result =
       parsed && Array.isArray(parsed.level_updates)
@@ -73,7 +105,8 @@ export async function onRequestPost({ request }) {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
-  } catch {
+  } catch (err) {
+    console.error('[analyze-session] request failed:', err);
     return new Response(JSON.stringify(EMPTY_RESULT), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
