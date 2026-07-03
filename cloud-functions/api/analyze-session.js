@@ -107,8 +107,8 @@ export async function onRequestPost({ request }) {
     });
   } catch (err) {
     console.error('[analyze-session] request failed:', err);
-    return new Response(JSON.stringify(EMPTY_RESULT), {
-      status: 200,
+    return new Response(JSON.stringify({ error: err.message || 'Internal error' }), {
+      status: 500,
       headers: { 'Content-Type': 'application/json' },
     });
   }
